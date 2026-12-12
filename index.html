@@ -181,6 +181,26 @@ button{font-family:inherit}
 #vcLocal.big{top:0;right:0;width:100%;max-width:none;height:100%;aspect-ratio:auto;border:0;border-radius:0}
 #vcLocal.back{transform:none}
 #vcTr{display:none;margin:-2px 0 10px;font-size:13px}
+#vcTr.show{display:block}
+#vcCard.v{padding:8px 10px;background:rgba(2,11,46,.45);bottom:calc(10px + env(safe-area-inset-bottom))}
+#vcCard.v #vcWho{font-size:14px}
+#vcCard.v #vcSec{font-size:11px}
+#vcCard.v #vcSub{margin:0 0 6px;min-height:0}
+#vcCard.v #vcSub.t{font-size:17px}
+#vcCard.v #vcRec{margin:0 0 6px;font-size:12px}
+#vcCard.v #vcRec .rb{margin-top:3px}
+#vcCard.v #vcRec .rb button{padding:5px;font-size:12px}
+#vcCard.v #vcBtns button{padding:8px 6px;font-size:14px}
+#vcCard.v #vcTr.show{display:grid;grid-template-columns:1fr auto;gap:6px;margin:0 0 6px;align-items:center}
+#vcCard.v #vcTr .tr{margin:0}
+#vcCard.v #vcTr .tr span{display:none}
+#vcCard.v #vcTr .tr select{flex:1 1 auto;width:100%;padding:3px 5px;font-size:12px}
+#vcCard.v #vcTr .ptt{margin:0;padding:6px 10px;font-size:12px;border-radius:10px;animation:none;width:auto}
+#vcCard.v #vcTr .ts,#vcCard.v #vcTr .mid,#vcCard.v #vcTr .tl{grid-column:1/-1;margin:0}
+#vcCard.v #vcTr .tl{max-height:5.4em;justify-content:flex-end}
+#vcCard.v #vcTr .l{padding:3px 8px;font-size:12px;background:rgba(0,0,0,.4)}
+#vcCard.v #vcTr .l small{display:none}
+#vcCard.v #vcTr .l.me{display:none}
 #vcTr .th{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap}
 #vcTr select{background:#0d1a6e;color:#fff;border:1px solid #d4af37;border-radius:8px;padding:4px 6px;font:600 13px system-ui,sans-serif;max-width:140px}
 #vcTr .pl{font-weight:700;color:#d4af37}
@@ -1610,9 +1630,9 @@ function mapLink(){
   }
   function trUi(){
     var z=$('vcTr'); if(!z) return;
-    if(S.st!=='live'){ z.style.display='none'; return; }
+    if(S.st!=='live'){ z.classList.remove('show'); return; }
     if(!TR.box) trBuild();
-    var B=TR.box; z.style.display='block';
+    var B=TR.box; z.classList.add('show');
     if(document.activeElement!==B.sp) B.sp.value=TR.speak;
     var m='', diff=trActive();
     if(S.trPeer&&!diff) m='✓ Même langue : appel normal, sans traduction · نفس اللغة';
@@ -1622,14 +1642,14 @@ function mapLink(){
     B.ts.textContent=m; B.ts.style.display=m?'block':'none';
     B.ptt.style.display=diff&&SRC?'block':'none';
     B.ptt.className='ptt'+(TR.fail?'':(TR.auto?' on':''));
-    B.ptt.textContent=TR.fail?'🔄 Réessayer · أعد المحاولة':(TR.auto?'🔴 Traduction automatique : parlez · ⏸️ Pause':'▶️ Activer la traduction · تفعيل الترجمة');
+    B.ptt.textContent=S.video?(TR.fail?'🔄 Réessayer':(TR.auto?'🔴 Traduction ⏸️':'▶️ Traduire')):(TR.fail?'🔄 Réessayer · أعد المحاولة':(TR.auto?'🔴 Traduction automatique : parlez · ⏸️ Pause':'▶️ Activer la traduction · تفعيل الترجمة'));
     B.tl.style.display=diff?'flex':'none'; B.mid.style.display=diff?'block':'none';
     trPaint();
   }
   function trReset(){
     TR.micOff=false; TR.snd=null; TR.starting=0; TR.fail=false; TR.bad=0; clearTimeout(TR.bufT); TR.buf=''; TR.mid=''; trAbort(); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
     TR.speaking=0; TR.duck=0; TR.lastErr=''; TR.lines=[]; TR.mid='';
-    var z=$('vcTr'); if(z) z.style.display='none';
+    var z=$('vcTr'); if(z) z.classList.remove('show');
   }
 
   /* journal d'appel -> historique */
