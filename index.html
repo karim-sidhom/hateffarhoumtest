@@ -192,6 +192,10 @@ button{font-family:inherit}
 #vcTr .l b{color:#d4af37;margin-inline-end:4px}
 #vcTr .l.me{opacity:.6;font-size:12px}
 #vcTr .l small{display:block;opacity:.6;font-size:11px}
+#vcTr .tr{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0;font-weight:700;text-align:start}
+#vcTr .tr select{flex:0 0 52%;max-width:none}
+#vcTr .ptt{display:none;width:100%;margin-top:8px;border:0;border-radius:14px;padding:14px 10px;font:800 16px system-ui,sans-serif;background:#1fb35a;color:#fff;cursor:pointer}
+#vcTr .ptt.on{background:#e02424;animation:vcRing 1s infinite}
 #vcTr .mid{opacity:.6;font-style:italic;font-size:12px;text-align:start;unicode-bidi:plaintext}
 #vcTap{display:none;width:100%;margin-top:10px;border:0;border-radius:10px;padding:9px;background:#d4af37;color:#0d1a6e;font:700 14px system-ui,sans-serif}
 /* installation PWA */
@@ -1421,13 +1425,14 @@ function mapLink(){
     var f=TR_LANGS.find(function(x){ return x[0].toLowerCase()===n.toLowerCase(); })||TR_LANGS.find(function(x){ return x[0].slice(0,2)===b; });
     return f?f[0]:'fr-FR';
   }
-  var TR={lang:trDefLang(),voice:true,rec:null,track:null,speaking:0,duck:0,err:0,denied:false,lines:[],mid:'',box:null};
-  try{ TR.voice=localStorage.getItem('vc_trvoice')!=='0'; }catch(e){}
+  var TR={speak:'',listen:'',voice:true,rec:null,snd:null,micOff:false,speaking:0,duck:0,lastErr:'',lines:[],mid:'',box:null};
+  TR.speak=TR.listen=trDefLang();
+  try{ TR.speak=localStorage.getItem('vc_speak')||TR.speak; TR.listen=localStorage.getItem('vc_listen')||TR.listen; }catch(e){}
   try{ if(window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged=function(){ speechSynthesis.getVoices(); }; } }catch(e){}
   function trBase(l){ l=String(l||''); return /^zh/i.test(l)?(/tw|hk/i.test(l)?'zh-TW':'zh-CN'):l.slice(0,2).toLowerCase(); }
   function trName(l){ var f=TR_LANGS.find(function(x){ return x[0]===l; }); return f?f[1]:(l||'?'); }
-  function trActive(){ return S.st==='live'&&!!S.trPeer&&trBase(S.trPeer)!==trBase(TR.lang)&&!S.trOff; }
-  function sendLang(){ if(S.peer&&S.st!=='idle'){ S.langAck=1; tx(S.peer,{t:'lang',l:TR.lang}); } }
+  function trActive(){ return S.st==='live'; }
+  function sendLang(){ if(S.peer&&S.st!=='idle'){ S.langAck=1; tx(S.peer,{t:'lang',l:TR.speak}); } }
 
   /* --- traduction du texte (Google, secours MyMemory) --- */
   var trCache={}, trCacheN=0;
@@ -1446,42 +1451,50 @@ function mapLink(){
     return out;
   }
 
-  /* --- reconnaissance de MA voix --- */
-  function trStopRec(){
-    var r=TR.rec; TR.rec=null; TR.mid='';
-    if(r){ r.onend=null; r.onresult=null; r.onerror=null; try{ r.abort(); }catch(e){} }
-    if(TR.track){ try{ TR.track.stop(); }catch(e){} TR.track=null; }
+  /* --- reconnaissance de MA voix : bouton « Appuyer et parler »
+     Sur téléphone, le navigateur ne peut pas écouter le micro pour la traduction ET l'envoyer dans l'appel
+     en même temps : on libère le micro de l'appel le temps de la phrase, puis on le reprend. --- */
+  var TR_ERR={'not-allowed':'Micro refusé : autorisez le micro pour ce site (cadenas 🔒 dans la barre d’adresse).','service-not-allowed':'Reconnaissance vocale bloquée par le navigateur – utilisez Chrome.','network':'Pas d’accès au service de reconnaissance vocale (internet ?).','no-speech':'Rien entendu : touchez 🎙️ puis parlez tout de suite.','audio-capture':'Micro occupé ou introuvable.','language-not-supported':'Cette langue n’est pas reconnue sur ce téléphone.','start':'Impossible de démarrer l’écoute – réessayez.'};
+  async function trMicOff(){
+    try{
+      var a=S.stream&&S.stream.getAudioTracks()[0]; if(!a) return;
+      var snd=S.pc?S.pc.getSenders().find(function(x){ return x.track===a; }):null; if(snd) TR.snd=snd;
+      if(TR.snd) await TR.snd.replaceTrack(null);
+      S.stream.removeTrack(a); a.stop(); TR.micOff=true;
+    }catch(e){}
   }
-  function trStartRec(){
-    if(!SRC||TR.rec||TR.denied||!trActive()||S.muted||TR.speaking) return;
-    var r; try{ r=new SRC(); }catch(e){ return; }
-    r.lang=TR.lang; r.continuous=true; r.interimResults=true; r.maxAlternatives=1;
-    r.onresult=function(ev){
-      var fin='', mid='';
-      for(var i=ev.resultIndex;i<ev.results.length;i++){ var x=ev.results[i]; if(x.isFinal) fin+=x[0].transcript; else mid+=x[0].transcript; }
-      TR.err=0; TR.mid=mid.trim();
-      fin=fin.trim();
-      if(fin){ TR.mid=''; trLine('Vous · أنت',fin,'',true); trSendText(fin); }
-      trPaint();
-    };
-    r.onerror=function(e){
-      var er=e&&e.error;
-      if(er==='not-allowed'||er==='service-not-allowed'){ TR.denied=true; toast('⚠️ Reconnaissance vocale refusée : votre voix ne sera pas traduite · تعذّر التعرّف على الصوت',5000); trUi(); }
-      else if(er!=='no-speech'&&er!=='aborted') TR.err++;
-    };
+  async function trMicOn(){
+    if(!TR.micOff) return; TR.micOff=false; var s0=S;
+    try{
+      var ns=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+      var nt=ns.getAudioTracks()[0];
+      if(S!==s0||S.st==='idle'||!S.stream){ nt.stop(); return; }
+      nt.enabled=!S.muted&&!TR.duck; S.stream.addTrack(nt); if(TR.snd) await TR.snd.replaceTrack(nt);
+    }catch(e){ toast('⚠️ Micro non rétabli · الميكروفون لم يرجع',4000); }
+  }
+  function trStopRec(){ var r=TR.rec; TR.rec=null; TR.mid=''; if(r){ r.onend=null; r.onresult=null; r.onerror=null; try{ r.abort(); }catch(e){} } trMicOn(); }
+  function trSync(){ if(TR.rec&&!trActive()) trStopRec(); }
+  async function trPTT(){
+    if(TR.rec){ try{ TR.rec.stop(); }catch(e){} return; }          /* 2e toucher = envoyer tout de suite */
+    if(!SRC){ toast('⚠️ Ce navigateur ne reconnaît pas la voix – utilisez Chrome',4000); return; }
+    if(!trActive()) return;
+    if(TR.speaking){ try{ speechSynthesis.cancel(); }catch(e){} TR.speaking=0; trDuck(false); }
+    var r; try{ r=new SRC(); }catch(e){ TR.lastErr='start'; trUi(); return; }
+    r.lang=TR.speak; r.continuous=false; r.interimResults=true; r.maxAlternatives=1;
+    var fin='', mid='';
+    r.onresult=function(ev){ mid=''; for(var i=ev.resultIndex;i<ev.results.length;i++){ var x=ev.results[i]; if(x.isFinal) fin+=x[0].transcript+' '; else mid+=x[0].transcript; } TR.mid=(fin+mid).trim(); trPaint(); };
+    r.onerror=function(e){ TR.lastErr=(e&&e.error)||'start'; };
     r.onend=function(){
-      if(TR.rec!==r) return; TR.rec=null;
-      if(TR.track){ try{ TR.track.stop(); }catch(e){} TR.track=null; }
-      if(TR.err>8){ toast('⚠️ Reconnaissance vocale indisponible sur ce téléphone · غير متاح',5000); TR.denied=true; trUi(); return; }
-      setTimeout(trSync,TR.err?1500:200);   /* Chrome coupe l'écoute régulièrement : on relance */
+      if(TR.rec!==r) return; TR.rec=null; TR.mid='';
+      var t=(fin+mid).trim();
+      if(t){ TR.lastErr=''; trLine('',t,'',true); trSendText(t); } else if(!TR.lastErr) TR.lastErr='no-speech';
+      trMicOn(); trUi();
     };
-    TR.rec=r;
-    /* Chrome récent : on écoute directement la piste micro de l'appel (pas de conflit de micro) */
-    var tk=null; try{ var a=S.stream&&S.stream.getAudioTracks()[0]; if(a&&a.readyState==='live') tk=a.clone(); tk&&(tk.enabled=true); }catch(e){ tk=null; }
-    try{ if(tk){ r.start(tk); TR.track=tk; } else r.start(); }
-    catch(e){ if(tk){ try{ tk.stop(); }catch(x){} TR.track=null; } try{ r.start(); }catch(e2){ TR.rec=null; } }
+    TR.rec=r; TR.lastErr=''; trUi();
+    await trMicOff();
+    if(TR.rec!==r) return;
+    try{ r.start(); }catch(e){ TR.rec=null; TR.lastErr='start'; trMicOn(); trUi(); }
   }
-  function trSync(){ if(trActive()&&!S.muted&&!TR.speaking) trStartRec(); else if(TR.rec) trStopRec(); }
 
   /* --- envoi de mon texte à l'autre (chiffré de bout en bout) --- */
   async function trSendText(txt){
@@ -1489,7 +1502,7 @@ function mapLink(){
     var id=uid(), s0=S, w;
     try{ w=await E2E.sealSig(S.peer,{type:'tr',sdp:txt.slice(0,1000)},S.sid,'tr|'+id); }catch(e){ return; }
     if(S!==s0||S.st!=='live') return;
-    tx(S.peer,{t:'tr',id:String(id),l:TR.lang,s:w.sdp});
+    tx(S.peer,{t:'tr',id:String(id),l:TR.speak,s:w.sdp});
   }
 
   /* --- réception : traduction dans MA langue, sous-titre + voix --- */
@@ -1497,15 +1510,15 @@ function mapLink(){
     if(S.st!=='live'||!o.id) return;
     var s0=S, txt='';
     try{ var r=await E2E.openSig(o.from,o.s,o.sid,'tr|'+o.id); txt=String((r.sdp&&r.sdp.sdp)||''); }catch(e){ return; }
-    txt=txt.trim().slice(0,1000); if(!txt||S!==s0||S.trOff) return;
+    txt=txt.trim().slice(0,1000); if(!txt||S!==s0) return;
     if(typeof o.l==='string'&&o.l&&o.l!==S.trPeer){ S.trPeer=o.l.slice(0,12); }
-    var tl=trBase(TR.lang), res=await translate(txt,trBase(o.l||S.trPeer),tl);
+    var tl=trBase(TR.listen), res=await translate(txt,trBase(o.l||S.trPeer),tl);
     if(S!==s0||S.st!=='live') return;
     var who=S.name||AR_UNK;
     if(!res){ trLine(who,txt,'⚠️ traduction indisponible · الترجمة غير متاحة',false); trPaint(); return; }
     var same=trBase(res.d)===tl;
     trLine(who,res.t,same?'':txt,false); trPaint();
-    if(TR.voice&&!same) trSpeak(res.t);
+    if(TR.voice&&!same&&!TR.rec) trSpeak(res.t);
   }
 
   /* --- lecture à voix haute ; pendant ce temps : son de l'appel baissé, mon micro coupé (pas d'écho) --- */
@@ -1515,15 +1528,15 @@ function mapLink(){
   }
   function trDuck(on){
     var a=$('vcAudio');
-    if(on){ if(TR.duck) return; TR.duck=1; trStopRec(); try{ a.volume=Math.min(a.volume,0.15); }catch(e){}
+    if(on){ if(TR.duck) return; TR.duck=1; try{ a.volume=Math.min(a.volume,0.15); }catch(e){}
       if(S.stream) S.stream.getAudioTracks().forEach(function(t){ t.enabled=false; }); }
     else { if(!TR.duck) return; TR.duck=0;
       if(S.stream) S.stream.getAudioTracks().forEach(function(t){ t.enabled=!S.muted; });
-      applyOut(); trSync(); }
+      applyOut(); }
   }
   function trSpeak(t){
     if(!window.speechSynthesis||!window.SpeechSynthesisUtterance) return;
-    var u=new SpeechSynthesisUtterance(t); u.lang=TR.lang; var v=trVoiceFor(TR.lang); if(v) u.voice=v; u.rate=1.05;
+    var u=new SpeechSynthesisUtterance(t); u.lang=TR.listen; var v=trVoiceFor(TR.listen); if(v) u.voice=v; u.rate=1.05;
     var done=false, s0=S;
     function end(){ if(done) return; done=true; if(S!==s0) return; TR.speaking=Math.max(0,TR.speaking-1); if(!TR.speaking) trDuck(false); }
     TR.speaking++; trDuck(true);
@@ -1544,48 +1557,44 @@ function mapLink(){
     });
     TR.box.mid.textContent=TR.mid?('🎙️ '+TR.mid+'…'):'';
   }
-  function trBuild(){
-    var z=$('vcTr'), h=document.createElement('div'); h.className='th';
-    var sel=document.createElement('select'); sel.title='Ma langue · لغتي';
+  function trSel(cur,key,set){
+    var sel=document.createElement('select');
     TR_LANGS.forEach(function(x){ var o=document.createElement('option'); o.value=x[0]; o.textContent=x[1]; sel.appendChild(o); });
-    sel.onchange=function(){ TR.lang=sel.value; try{ localStorage.setItem('vc_lang',TR.lang); }catch(e){} trStopRec(); TR.err=0; sendLang(); ui(); };
-    var ar=document.createElement('span'); ar.textContent='⇄';
-    var pl=document.createElement('span'); pl.className='pl';
-    var on=document.createElement('button'); on.type='button'; on.className='tb';
-    on.onclick=function(){ S.trOff=!S.trOff; if(S.trOff){ trStopRec(); try{ speechSynthesis.cancel(); }catch(e){} TR.speaking=0; trDuck(false); } ui(); };
-    var vo=document.createElement('button'); vo.type='button'; vo.className='tb';
-    vo.onclick=function(){ TR.voice=!TR.voice; try{ localStorage.setItem('vc_trvoice',TR.voice?'1':'0'); }catch(e){} if(!TR.voice){ try{ speechSynthesis.cancel(); }catch(e){} TR.speaking=0; trDuck(false); } trUi(); };
-    h.appendChild(document.createTextNode('🌐')); h.appendChild(sel); h.appendChild(ar); h.appendChild(pl); h.appendChild(on); h.appendChild(vo);
+    sel.value=cur; sel.onchange=function(){ set(sel.value); try{ localStorage.setItem(key,sel.value); }catch(e){} TR.lastErr=''; ui(); };
+    return sel;
+  }
+  function trRow(lab,sel){ var r=document.createElement('label'); r.className='tr'; var s=document.createElement('span'); s.textContent=lab; r.appendChild(s); r.appendChild(sel); return r; }
+  function trBuild(){
+    var z=$('vcTr');
+    var sp=trSel(TR.speak,'vc_speak',function(v){ TR.speak=v; trStopRec(); sendLang(); });
+    var li=trSel(TR.listen,'vc_listen',function(v){ TR.listen=v; });
     var ts=document.createElement('div'); ts.className='ts';
-    var tl=document.createElement('div'); tl.className='tl';
+    var ptt=document.createElement('button'); ptt.type='button'; ptt.className='ptt'; ptt.onclick=trPTT;
     var mid=document.createElement('div'); mid.className='mid';
-    z.appendChild(h); z.appendChild(ts); z.appendChild(tl); z.appendChild(mid);
-    TR.box={sel:sel,pl:pl,on:on,vo:vo,ts:ts,tl:tl,mid:mid};
+    var tl=document.createElement('div'); tl.className='tl';
+    z.appendChild(trRow('🗣️ Je parle en · أتكلم بـ',sp)); z.appendChild(trRow('👂 J’écoute en · أسمع بـ',li));
+    z.appendChild(ptt); z.appendChild(ts); z.appendChild(mid); z.appendChild(tl);
+    TR.box={sp:sp,li:li,ts:ts,ptt:ptt,mid:mid,tl:tl};
   }
   function trUi(){
     var z=$('vcTr'); if(!z) return;
     if(S.st!=='live'){ z.style.display='none'; return; }
     if(!TR.box) trBuild();
     var B=TR.box; z.style.display='block';
-    if(document.activeElement!==B.sel) B.sel.value=TR.lang;
-    B.pl.textContent=S.trPeer?trName(S.trPeer):'…';
-    var diff=!!S.trPeer&&trBase(S.trPeer)!==trBase(TR.lang);
-    B.on.style.display=diff?'':'none'; B.vo.style.display=diff&&!S.trOff?'':'none';
-    B.on.className='tb'+(S.trOff?'':' on'); B.on.textContent=S.trOff?'Traduction OFF':'Traduction ON';
-    B.vo.className='tb'+(TR.voice?' on':''); B.vo.textContent=TR.voice?'🔊 Voix':'🔇 Voix';
+    if(document.activeElement!==B.sp) B.sp.value=TR.speak;
+    if(document.activeElement!==B.li) B.li.value=TR.listen;
     var m='';
-    if(!S.trPeer) m='⏳ Langue de l’autre inconnue (ancienne version de l’app ?) · في انتظار لغة الطرف الآخر';
-    else if(!diff) m='✓ Même langue – pas de traduction · نفس اللغة';
-    else if(S.trOff) m='Traduction désactivée · الترجمة متوقفة';
-    else if(!SRC||TR.denied) m='⚠️ Ce navigateur ne reconnaît pas votre voix : vous recevez la traduction, mais la vôtre n’est pas envoyée (utilisez Chrome).';
-    else if(S.muted) m='🔇 Micro coupé : votre voix n’est pas traduite';
+    if(!SRC) m='⚠️ Ce navigateur ne reconnaît pas la voix : ouvrez le site avec Chrome.';
+    else if(TR.lastErr) m='⚠️ '+(TR_ERR[TR.lastErr]||('Erreur : '+TR.lastErr));
     B.ts.textContent=m; B.ts.style.display=m?'block':'none';
-    B.tl.style.display=diff&&!S.trOff?'flex':'none'; B.mid.style.display=diff&&!S.trOff?'block':'none';
+    B.ptt.style.display=SRC?'block':'none';
+    B.ptt.className='ptt'+(TR.rec?' on':'');
+    B.ptt.textContent=TR.rec?'🔴 Parlez… (toucher = envoyer) · تكلّم':'🎙️ Appuyer et parler · اضغط وتكلّم';
     trPaint();
   }
   function trReset(){
-    trStopRec(); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
-    TR.speaking=0; TR.duck=0; TR.err=0; TR.denied=false; TR.lines=[]; TR.mid='';
+    TR.micOff=false; TR.snd=null; trStopRec(); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    TR.speaking=0; TR.duck=0; TR.lastErr=''; TR.lines=[]; TR.mid='';
     var z=$('vcTr'); if(z) z.style.display='none';
   }
 
@@ -1671,8 +1680,7 @@ function mapLink(){
       case 'cancel': cleanup('📵 مكالمة فائتة / Appel manqué'); break;
       case 'bye': cleanup('📴 انتهت المكالمة / Appel terminé'); break;
       case 'novid': noVideo(VQ_PEER); break;
-      case 'lang': if(o.l&&typeof o.l==='string'){ var first=!S.trPeer; S.trPeer=o.l.slice(0,12); if(!S.langAck) sendLang();
-          if(first&&trBase(S.trPeer)!==trBase(TR.lang)&&!S.trOff) toast('🌐 Traduction automatique : '+trName(TR.lang)+' ⇄ '+trName(S.trPeer)+' · ترجمة فورية',4500); ui(); } break;
+      case 'lang': if(o.l&&typeof o.l==='string'){ S.trPeer=o.l.slice(0,12); if(!S.langAck) sendLang(); } break;
       case 'tr': trRecv(o); break;
       case 'recreq': if(S.st==='live'&&!S.recOn){ S.recAsk='in'; ui(); try{ if(navigator.vibrate) navigator.vibrate([200,100,200]); }catch(e){} } else tx(S.peer,{t:'recno'}); break;
       case 'recok': if(S.recAsk==='out'){ S.recAsk=null; clearTimeout(S.recAskT); recStart(); } break;
