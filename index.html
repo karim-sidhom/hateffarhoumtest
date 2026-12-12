@@ -1425,7 +1425,7 @@ function mapLink(){
     var f=TR_LANGS.find(function(x){ return x[0].toLowerCase()===n.toLowerCase(); })||TR_LANGS.find(function(x){ return x[0].slice(0,2)===b; });
     return f?f[0]:'fr-FR';
   }
-  var TR={speak:'',listen:'',voice:true,auto:true,fail:false,bad:0,starting:0,rec:null,snd:null,micOff:false,speaking:0,duck:0,lastErr:'',lines:[],mid:'',box:null};
+  var TR={speak:'',listen:'',voice:true,auto:true,fail:false,bad:0,starting:0,rec:null,snd:null,micOff:false,speaking:0,duck:0,lastErr:'',lines:[],mid:'',buf:'',bufT:null,box:null};
   try{ TR.auto=localStorage.getItem('vc_trauto')!=='0'; }catch(e){}
   TR.speak=TR.listen=trDefLang();
   try{ if(window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged=function(){ speechSynthesis.getVoices(); }; } }catch(e){}
@@ -1475,7 +1475,26 @@ function mapLink(){
       nt.enabled=!S.muted&&!TR.duck; S.stream.addTrack(nt); if(TR.snd) await TR.snd.replaceTrack(nt);
     }catch(e){ toast('⚠️ Micro non rétabli · الميكروفون لم يرجع',4000); }
   }
-  function trAbort(){ var r=TR.rec; TR.rec=null; TR.mid=''; if(r){ r.onend=null; r.onresult=null; r.onerror=null; try{ r.abort(); }catch(e){} } }
+  /* phrase complète : on attend une pause (~1,5 s sans nouveau mot) avant de traduire */
+  var TR_PAUSE=1500;
+  function trAdd(t){
+    t=String(t||'').trim(); if(!t) return; var b=TR.buf;
+    if(!b) TR.buf=t;
+    else if(t.toLowerCase().indexOf(b.toLowerCase())===0) TR.buf=t;          /* Android renvoie parfois tout le texte depuis le début */
+    else if(b.toLowerCase().slice(-t.length)!==t.toLowerCase()) TR.buf=b+' '+t;
+  }
+  function trFlush(withMid){
+    clearTimeout(TR.bufT); TR.bufT=null;
+    var t=TR.buf; if(withMid&&TR.mid) { trAdd(TR.mid); t=TR.buf; TR.mid=''; }
+    TR.buf=''; t=t.trim();
+    if(t&&trActive()){ trLine('',t,'',true); trSendText(t); }
+    trPaint();
+  }
+  function trArm(){
+    clearTimeout(TR.bufT);
+    TR.bufT=setTimeout(function(){ if(TR.mid){ TR.bufT=setTimeout(function(){ trFlush(true); },1200); } else trFlush(false); },TR_PAUSE);
+  }
+  function trAbort(){ trFlush(true); var r=TR.rec; TR.rec=null; TR.mid=''; if(r){ r.onend=null; r.onresult=null; r.onerror=null; try{ r.abort(); }catch(e){} } }
   function trSync(){
     if(trWant()){ if(!TR.rec) trListen(); }
     else if(TR.rec) trAbort();
@@ -1490,9 +1509,9 @@ function mapLink(){
     r.onresult=function(ev){
       var mid='';
       for(var i=ev.resultIndex;i<ev.results.length;i++){ var x=ev.results[i];
-        if(x.isFinal){ var t=String(x[0].transcript||'').trim(); if(t){ trLine('',t,'',true); trSendText(t); } }
+        if(x.isFinal) trAdd(x[0].transcript);
         else mid+=x[0].transcript; }
-      TR.mid=mid.trim(); TR.bad=0; if(TR.lastErr){ TR.lastErr=''; trUi(); } trPaint();
+      TR.mid=mid.trim(); TR.bad=0; if(TR.buf||TR.mid) trArm(); if(TR.lastErr){ TR.lastErr=''; trUi(); } trPaint();
     };
     r.onerror=function(e){
       var er=(e&&e.error)||'start'; if(er==='no-speech'||er==='aborted') return;
@@ -1500,7 +1519,8 @@ function mapLink(){
     };
     r.onend=function(){
       if(TR.rec!==r) return; TR.rec=null;
-      if(TR.mid){ var t=TR.mid; TR.mid=''; trLine('',t,'',true); trSendText(t); }
+      if(TR.mid){ trAdd(TR.mid); TR.mid=''; }
+      if(TR.buf) trArm();   /* la phrase continue peut-être après la relance */
       if(TR.bad>=6){ TR.fail=true; trSync(); trUi(); return; }
       setTimeout(trSync,TR.bad?1200:250);     /* le navigateur coupe l'écoute de temps en temps : on relance */
     };
@@ -1531,7 +1551,7 @@ function mapLink(){
     if(!res){ trLine(who,txt,'⚠️ traduction indisponible · الترجمة غير متاحة',false); trPaint(); return; }
     var same=trBase(res.d)===tl;
     trLine(who,res.t,same?'':txt,false); trPaint();
-    if(TR.voice&&!same&&!TR.mid) trSpeak(res.t);
+    if(TR.voice&&!same&&!TR.mid&&!TR.buf) trSpeak(res.t);
   }
 
   /* --- lecture à voix haute ; pendant ce temps : son de l'appel baissé, mon micro coupé (pas d'écho) --- */
@@ -1568,7 +1588,7 @@ function mapLink(){
       if(x.orig){ var sm=document.createElement('small'); sm.dir='auto'; sm.textContent=x.orig; d.appendChild(sm); }
       tl.appendChild(d);
     });
-    TR.box.mid.textContent=TR.mid?('🎙️ '+TR.mid+'…'):'';
+    var cur=(TR.buf+' '+TR.mid).trim(); TR.box.mid.textContent=cur?('🎙️ '+cur+'…'):'';
   }
   function trSel(cur,key,set){
     var sel=document.createElement('select');
@@ -1607,7 +1627,7 @@ function mapLink(){
     trPaint();
   }
   function trReset(){
-    TR.micOff=false; TR.snd=null; TR.starting=0; TR.fail=false; TR.bad=0; trAbort(); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    TR.micOff=false; TR.snd=null; TR.starting=0; TR.fail=false; TR.bad=0; clearTimeout(TR.bufT); TR.buf=''; TR.mid=''; trAbort(); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
     TR.speaking=0; TR.duck=0; TR.lastErr=''; TR.lines=[]; TR.mid='';
     var z=$('vcTr'); if(z) z.style.display='none';
   }
