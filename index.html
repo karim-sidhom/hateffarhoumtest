@@ -1427,7 +1427,6 @@ function mapLink(){
   }
   var TR={speak:'',listen:'',voice:true,rec:null,snd:null,micOff:false,speaking:0,duck:0,lastErr:'',lines:[],mid:'',box:null};
   TR.speak=TR.listen=trDefLang();
-  try{ TR.speak=localStorage.getItem('vc_speak')||TR.speak; TR.listen=localStorage.getItem('vc_listen')||TR.listen; }catch(e){}
   try{ if(window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged=function(){ speechSynthesis.getVoices(); }; } }catch(e){}
   function trBase(l){ l=String(l||''); return /^zh/i.test(l)?(/tw|hk/i.test(l)?'zh-TW':'zh-CN'):l.slice(0,2).toLowerCase(); }
   function trName(l){ var f=TR_LANGS.find(function(x){ return x[0]===l; }); return f?f[1]:(l||'?'); }
@@ -1566,15 +1565,14 @@ function mapLink(){
   function trRow(lab,sel){ var r=document.createElement('label'); r.className='tr'; var s=document.createElement('span'); s.textContent=lab; r.appendChild(s); r.appendChild(sel); return r; }
   function trBuild(){
     var z=$('vcTr');
-    var sp=trSel(TR.speak,'vc_speak',function(v){ TR.speak=v; trStopRec(); sendLang(); });
-    var li=trSel(TR.listen,'vc_listen',function(v){ TR.listen=v; });
+    var sp=trSel(TR.speak,'vc_lang',function(v){ TR.speak=TR.listen=v; trStopRec(); sendLang(); });
     var ts=document.createElement('div'); ts.className='ts';
     var ptt=document.createElement('button'); ptt.type='button'; ptt.className='ptt'; ptt.onclick=trPTT;
     var mid=document.createElement('div'); mid.className='mid';
     var tl=document.createElement('div'); tl.className='tl';
-    z.appendChild(trRow('🗣️ Je parle en · أتكلم بـ',sp)); z.appendChild(trRow('👂 J’écoute en · أسمع بـ',li));
+    z.appendChild(trRow('🌐 Ma langue · لغتي',sp));
     z.appendChild(ptt); z.appendChild(ts); z.appendChild(mid); z.appendChild(tl);
-    TR.box={sp:sp,li:li,ts:ts,ptt:ptt,mid:mid,tl:tl};
+    TR.box={sp:sp,ts:ts,ptt:ptt,mid:mid,tl:tl};
   }
   function trUi(){
     var z=$('vcTr'); if(!z) return;
@@ -1582,7 +1580,6 @@ function mapLink(){
     if(!TR.box) trBuild();
     var B=TR.box; z.style.display='block';
     if(document.activeElement!==B.sp) B.sp.value=TR.speak;
-    if(document.activeElement!==B.li) B.li.value=TR.listen;
     var m='';
     if(!SRC) m='⚠️ Ce navigateur ne reconnaît pas la voix : ouvrez le site avec Chrome.';
     else if(TR.lastErr) m='⚠️ '+(TR_ERR[TR.lastErr]||('Erreur : '+TR.lastErr));
